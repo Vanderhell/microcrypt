@@ -1,7 +1,7 @@
 /*
  * microcrypt - portable C99 crypto primitives.
  *
- * Primitive library only. Not a message protocol and not an AEAD API.
+ * Primitive library only. Not a message protocol.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -18,12 +18,16 @@ extern "C" {
 #include <stdint.h>
 
 #define MCRYPT_VERSION_MAJOR 2
-#define MCRYPT_VERSION_MINOR 0
+#define MCRYPT_VERSION_MINOR 1
 #define MCRYPT_VERSION_PATCH 0
-#define MCRYPT_VERSION_STRING "2.0.0"
+#define MCRYPT_VERSION_STRING "2.1.0"
 
 #ifndef MICROCRYPT_ENABLE_AES_CBC
 #define MICROCRYPT_ENABLE_AES_CBC 1
+#endif
+
+#ifndef MICROCRYPT_ENABLE_AES_GCM
+#define MICROCRYPT_ENABLE_AES_GCM 1
 #endif
 
 #ifndef MICROCRYPT_ENABLE_LEGACY_API
@@ -35,6 +39,8 @@ extern "C" {
 #define MCRYPT_HMAC_SHA256_SIZE 32
 #define MCRYPT_AES128_KEY_SIZE 16
 #define MCRYPT_AES128_BLOCK_SIZE 16
+#define MCRYPT_AES_GCM_NONCE_SIZE 12
+#define MCRYPT_AES_GCM_TAG_SIZE 16
 
 typedef enum mcrypt_status {
     MCRYPT_OK = 0,
@@ -127,6 +133,24 @@ mcrypt_status_t mcrypt_aes128_cbc_decrypt(const mcrypt_aes128_t *ctx,
                                           size_t len,
                                           void *out,
                                           uint8_t final_iv[MCRYPT_AES128_BLOCK_SIZE]);
+mcrypt_status_t mcrypt_aes128_gcm_encrypt(
+    const mcrypt_aes128_t *ctx,
+    const uint8_t nonce[MCRYPT_AES_GCM_NONCE_SIZE],
+    const void *aad,
+    size_t aad_len,
+    const void *plaintext,
+    size_t plaintext_len,
+    void *ciphertext,
+    uint8_t tag[MCRYPT_AES_GCM_TAG_SIZE]);
+mcrypt_status_t mcrypt_aes128_gcm_decrypt(
+    const mcrypt_aes128_t *ctx,
+    const uint8_t nonce[MCRYPT_AES_GCM_NONCE_SIZE],
+    const void *aad,
+    size_t aad_len,
+    const void *ciphertext,
+    size_t ciphertext_len,
+    const uint8_t tag[MCRYPT_AES_GCM_TAG_SIZE],
+    void *plaintext);
 
 #ifdef __cplusplus
 }

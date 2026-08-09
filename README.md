@@ -2,7 +2,7 @@
 
 Portable C99 cryptographic primitives for embedded and constrained systems.
 
-`microcrypt` is a low-level primitive library. It provides SHA-256, HMAC-SHA256, AES-128 block transforms, and AES-128-CBC helpers. It does not provide AEAD, padding, or a message encryption protocol.
+`microcrypt` is a low-level primitive library. It provides SHA-256, HMAC-SHA256, AES-128 block transforms, AES-128-CBC helpers, and AES-128-GCM AEAD. It does not provide padding or a message encryption protocol.
 
 ## Security notice
 
@@ -14,6 +14,7 @@ This repository does not claim audit status, formal proof, FIPS validation, or s
 - HMAC-SHA256 with checked verification
 - AES-128 block encrypt/decrypt
 - AES-128-CBC with explicit chaining output
+- AES-128-GCM authenticated encryption with a 12-byte nonce, 16-byte tag, and AAD
 - Secure clearing helpers for secret material
 
 ## Build
@@ -66,4 +67,6 @@ if (mcrypt_hmac_sha256_init(&ctx, key, key_len) == MCRYPT_OK &&
 
 ## Version
 
-Current version: `2.0.0`
+AES-GCM nonces must be unique for every encryption under a given key. The library neither generates nor manages nonces.
+
+Current version: `2.1.0`

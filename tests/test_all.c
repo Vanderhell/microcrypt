@@ -269,6 +269,60 @@ static void openssl_aes128_cbc_decrypt(const uint8_t key[16],
     MTEST_ASSERT_EQ(0, tail);
     EVP_CIPHER_CTX_free(ctx);
 }
+
+static void openssl_aes128_gcm_encrypt(const uint8_t key[16], const uint8_t nonce[12],
+                                       const uint8_t *aad, size_t aad_len,
+                                       const uint8_t *plain, size_t plain_len,
+                                       uint8_t *cipher, uint8_t tag[16])
+{
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    int produced = 0;
+    int tail = 0;
+
+    MTEST_ASSERT_TRUE(ctx != NULL);
+    MTEST_ASSERT_EQ(1, EVP_EncryptInit_ex(ctx, EVP_aes_128_gcm(), NULL, NULL, NULL));
+    MTEST_ASSERT_EQ(1, EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL));
+    MTEST_ASSERT_EQ(1, EVP_EncryptInit_ex(ctx, NULL, NULL, key, nonce));
+    if (aad_len != 0u) {
+        MTEST_ASSERT_EQ(1, EVP_EncryptUpdate(ctx, NULL, &produced, aad, (int)aad_len));
+    }
+    if (plain_len != 0u) {
+        MTEST_ASSERT_EQ(1, EVP_EncryptUpdate(ctx, cipher, &produced, plain, (int)plain_len));
+        MTEST_ASSERT_EQ((int)plain_len, produced);
+    }
+    MTEST_ASSERT_EQ(1, EVP_EncryptFinal_ex(ctx, cipher + produced, &tail));
+    MTEST_ASSERT_EQ(0, tail);
+    MTEST_ASSERT_EQ(1, EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag));
+    EVP_CIPHER_CTX_free(ctx);
+}
+
+static void openssl_aes128_gcm_decrypt(const uint8_t key[16], const uint8_t nonce[12],
+                                       const uint8_t *aad, size_t aad_len,
+                                       const uint8_t *cipher, size_t cipher_len,
+                                       const uint8_t tag[16], uint8_t *plain,
+                                       int *verified)
+{
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    int produced = 0;
+    int tail = 0;
+    int result;
+
+    MTEST_ASSERT_TRUE(ctx != NULL);
+    MTEST_ASSERT_EQ(1, EVP_DecryptInit_ex(ctx, EVP_aes_128_gcm(), NULL, NULL, NULL));
+    MTEST_ASSERT_EQ(1, EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL));
+    MTEST_ASSERT_EQ(1, EVP_DecryptInit_ex(ctx, NULL, NULL, key, nonce));
+    if (aad_len != 0u) {
+        MTEST_ASSERT_EQ(1, EVP_DecryptUpdate(ctx, NULL, &produced, aad, (int)aad_len));
+    }
+    if (cipher_len != 0u) {
+        MTEST_ASSERT_EQ(1, EVP_DecryptUpdate(ctx, plain, &produced, cipher, (int)cipher_len));
+        MTEST_ASSERT_EQ((int)cipher_len, produced);
+    }
+    MTEST_ASSERT_EQ(1, EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16, (void *)tag));
+    result = EVP_DecryptFinal_ex(ctx, plain + produced, &tail);
+    EVP_CIPHER_CTX_free(ctx);
+    *verified = result;
+}
 #endif
 
 MTEST(test_secure_equal_and_clear) {
@@ -757,18 +811,213 @@ MTEST(test_aes128_cbc_in_place_and_randomized) {
     }
 }
 
+MTEST(test_aes128_gcm_vectors_and_roundtrip) {
+    uint8_t key[16] = {0};
+    uint8_t nonce[12] = {0};
+    uint8_t tag[16];
+    uint8_t out[80];
+    uint8_t work[80];
+    uint8_t aad[40];
+    uint8_t plain[80];
+    mcrypt_aes128_t aes;
+    size_t i;
+    size_t lengths[] = {1u, 15u, 16u, 17u, 31u, 32u, 33u, 63u, 64u, 65u};
+
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_init(&aes, key));
+#if MICROCRYPT_ENABLE_AES_GCM
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                          NULL, 0u, NULL, tag));
+    MTEST_ASSERT_TRUE(hex_equals_bytes("58e2fccefa7e3061367f1d57a4e7455a", tag, sizeof tag));
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                          key, sizeof key, out, tag));
+    MTEST_ASSERT_TRUE(hex_equals_bytes("0388dace60b6a392f328c2b971b2fe78", out, sizeof key));
+    MTEST_ASSERT_TRUE(hex_equals_bytes("ab6e47d42cec13bdf53a67b21257bddf", tag, sizeof tag));
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_decrypt(&aes, nonce, NULL, 0u,
+                                                          out, sizeof key, tag, work));
+    expect_zero(work, sizeof key);
+
+    MTEST_ASSERT_TRUE(hex_to_bytes_exact("feffe9928665731c6d6a8f9467308308", key, sizeof key));
+    MTEST_ASSERT_TRUE(hex_to_bytes_exact("cafebabefacedbaddecaf888", nonce, sizeof nonce));
+    MTEST_ASSERT_TRUE(hex_to_bytes_exact("feedfacedeadbeeffeedfacedeadbeefabaddad2", aad, 20u));
+    MTEST_ASSERT_TRUE(hex_to_bytes_exact(
+        "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
+        "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39", plain, 60u));
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_init(&aes, key));
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_encrypt(&aes, nonce, aad, 20u,
+                                                          plain, 60u, out, tag));
+    MTEST_ASSERT_TRUE(hex_equals_bytes(
+        "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e"
+        "21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091", out, 60u));
+    MTEST_ASSERT_TRUE(hex_equals_bytes("5bc94fbc3221a5db94fae95ae7121a47", tag, sizeof tag));
+
+    fill_incrementing(aad, sizeof aad);
+    fill_incrementing(plain, sizeof plain);
+    for (i = 0u; i < sizeof lengths / sizeof lengths[0]; ++i) {
+        size_t len = lengths[i];
+        size_t aad_len = (i * 17u) % 34u;
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_encrypt(&aes, nonce, aad, aad_len,
+                                                              plain, len, out, tag));
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, aad_len,
+                                                              out, len, tag, work));
+        MTEST_ASSERT_MEM_EQ(plain, work, len);
+        memcpy(work, plain, len);
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_encrypt(&aes, nonce, aad, aad_len,
+                                                              work, len, work, tag));
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, aad_len,
+                                                              work, len, tag, work));
+        MTEST_ASSERT_MEM_EQ(plain, work, len);
+    }
+#else
+    (void)out;
+    (void)work;
+    (void)aad;
+    (void)plain;
+    (void)i;
+    (void)lengths;
+    MTEST_ASSERT_EQ(MCRYPT_ERR_UNSUPPORTED, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                                       NULL, 0u, NULL, tag));
+    MTEST_ASSERT_EQ(MCRYPT_ERR_UNSUPPORTED, mcrypt_aes128_gcm_decrypt(&aes, nonce, NULL, 0u,
+                                                                       NULL, 0u, tag, NULL));
+#endif
+}
+
+MTEST(test_aes128_gcm_authentication_and_validation) {
+    uint8_t key[16] = {0};
+    uint8_t nonce[12] = {0};
+    uint8_t aad[33];
+    uint8_t plain[33];
+    uint8_t cipher[33];
+    uint8_t output[33];
+    uint8_t tag[16];
+    uint8_t altered[16];
+    uint8_t overlap[64];
+    mcrypt_aes128_t aes;
+    size_t i;
+
+    fill_incrementing(aad, sizeof aad);
+    fill_incrementing(plain, sizeof plain);
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_init(&aes, key));
+#if MICROCRYPT_ENABLE_AES_GCM
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_encrypt(&aes, nonce, aad, sizeof aad,
+                                                          plain, sizeof plain, cipher, tag));
+    for (i = 0u; i < sizeof tag; ++i) {
+        memcpy(altered, tag, sizeof altered);
+        altered[i] ^= 1u;
+        fill_repeat(output, sizeof output, 0xa5u);
+        MTEST_ASSERT_EQ(MCRYPT_ERR_AUTH_FAILED, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, sizeof aad,
+                                                                            cipher, sizeof cipher, altered, output));
+        expect_zero(output, sizeof output);
+    }
+    memcpy(output, cipher, sizeof output);
+    altered[0] = 0u;
+    MTEST_ASSERT_EQ(MCRYPT_ERR_AUTH_FAILED, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, sizeof aad,
+                                                                        output, sizeof output, altered, output));
+    MTEST_ASSERT_MEM_EQ(cipher, output, sizeof cipher);
+    memcpy(altered, tag, sizeof altered);
+    cipher[0] ^= 1u;
+    fill_repeat(output, sizeof output, 0xa5u);
+    MTEST_ASSERT_EQ(MCRYPT_ERR_AUTH_FAILED, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, sizeof aad,
+                                                                        cipher, sizeof cipher, altered, output));
+    expect_zero(output, sizeof output);
+    cipher[0] ^= 1u;
+    aad[0] ^= 1u;
+    MTEST_ASSERT_EQ(MCRYPT_ERR_AUTH_FAILED, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, sizeof aad,
+                                                                        cipher, sizeof cipher, altered, output));
+    aad[0] ^= 1u;
+    nonce[0] ^= 1u;
+    MTEST_ASSERT_EQ(MCRYPT_ERR_AUTH_FAILED, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, sizeof aad,
+                                                                        cipher, sizeof cipher, altered, output));
+    nonce[0] ^= 1u;
+    key[0] ^= 1u;
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_init(&aes, key));
+    MTEST_ASSERT_EQ(MCRYPT_ERR_AUTH_FAILED, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, sizeof aad,
+                                                                        cipher, sizeof cipher, altered, output));
+    key[0] ^= 1u;
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_init(&aes, key));
+    MTEST_ASSERT_EQ(MCRYPT_ERR_INVALID_STATE, mcrypt_aes128_gcm_encrypt(NULL, nonce, NULL, 0u,
+                                                                          plain, 1u, cipher, tag));
+    MTEST_ASSERT_EQ(MCRYPT_ERR_INVALID_ARGUMENT, mcrypt_aes128_gcm_encrypt(&aes, NULL, NULL, 0u,
+                                                                             plain, 1u, cipher, tag));
+    MTEST_ASSERT_EQ(MCRYPT_ERR_INVALID_ARGUMENT, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 1u,
+                                                                             plain, 1u, cipher, tag));
+    MTEST_ASSERT_EQ(MCRYPT_ERR_INVALID_ARGUMENT, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                                             plain, 1u, cipher, NULL));
+    for (i = 1u; i <= 15u; ++i) {
+        MTEST_ASSERT_EQ(MCRYPT_ERR_OVERLAP, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                                        overlap, 32u, overlap + i, tag));
+    }
+    MTEST_ASSERT_EQ(MCRYPT_ERR_OVERLAP, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                                    overlap, 32u, overlap, overlap));
+#if SIZE_MAX > (UINT64_MAX / 8u)
+    MTEST_ASSERT_EQ(MCRYPT_ERR_OVERFLOW, mcrypt_aes128_gcm_encrypt(&aes, nonce, aad, SIZE_MAX,
+                                                                     NULL, 0u, NULL, tag));
+#else
+    MTEST_ASSERT_EQ(MCRYPT_ERR_OVERLAP, mcrypt_aes128_gcm_encrypt(&aes, nonce, aad, SIZE_MAX,
+                                                                    NULL, 0u, NULL, tag));
+#endif
+#if SIZE_MAX > (UINT64_MAX / 8u)
+    MTEST_ASSERT_EQ(MCRYPT_ERR_OVERFLOW, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                                     plain, SIZE_MAX, cipher, tag));
+    MTEST_ASSERT_EQ(MCRYPT_ERR_OVERFLOW, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                                     plain, (size_t)(UINT64_MAX / 8u), cipher, tag));
+    MTEST_ASSERT_EQ(MCRYPT_ERR_OVERFLOW, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                                     plain, (size_t)(UINT64_MAX / 8u) + 1u, cipher, tag));
+#else
+    MTEST_ASSERT_EQ(MCRYPT_ERR_OVERLAP, mcrypt_aes128_gcm_encrypt(&aes, nonce, NULL, 0u,
+                                                                    plain, SIZE_MAX, cipher, tag));
+#endif
+#else
+    (void)nonce;
+    (void)cipher;
+    (void)output;
+    (void)tag;
+    (void)altered;
+    (void)overlap;
+    (void)i;
+#endif
+}
+
+MTEST(test_aes128_gcm_rejects_order_dependent_aliasing) {
+    uint8_t key[16] = {0};
+    uint8_t nonce[12] = {0};
+    uint8_t buffer[32];
+    uint8_t tag[16];
+    mcrypt_aes128_t aes;
+
+    fill_incrementing(buffer, sizeof buffer);
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_init(&aes, key));
+#if MICROCRYPT_ENABLE_AES_GCM
+    MTEST_ASSERT_EQ(MCRYPT_ERR_OVERLAP, mcrypt_aes128_gcm_encrypt(&aes, nonce,
+                                                                    buffer, 16u,
+                                                                    buffer, sizeof buffer,
+                                                                    buffer, tag));
+#else
+    MTEST_ASSERT_EQ(MCRYPT_ERR_UNSUPPORTED, mcrypt_aes128_gcm_encrypt(&aes, nonce,
+                                                                        buffer, 16u,
+                                                                        buffer, sizeof buffer,
+                                                                        buffer, tag));
+#endif
+}
+
 MTEST(test_fuzz_smoke) {
     uint64_t seed = 0xdecafbad12345678ull;
     uint8_t buf[256];
     uint8_t key[16];
     uint8_t iv[16];
+    uint8_t nonce[12];
     uint8_t out[256];
+    uint8_t tag[16];
     uint8_t mac[32];
     uint8_t digest[32];
     mcrypt_sha256_t sha;
     mcrypt_hmac_sha256_t hmac;
     mcrypt_aes128_t aes;
     size_t cases;
+
+#if !MICROCRYPT_ENABLE_AES_GCM
+    (void)nonce;
+    (void)tag;
+#endif
 
     fill_repeat(key, sizeof key, 0x22);
     MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_init(&aes, key));
@@ -783,6 +1032,19 @@ MTEST(test_fuzz_smoke) {
         for (j = 0u; j < sizeof iv; ++j) {
             iv[j] = (uint8_t)rng_next(&seed);
         }
+#if MICROCRYPT_ENABLE_AES_GCM
+        for (j = 0u; j < sizeof nonce; ++j) {
+            nonce[j] = (uint8_t)rng_next(&seed);
+        }
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_encrypt(&aes, nonce, iv, len % sizeof iv,
+                                                              buf, len, out, tag));
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_decrypt(&aes, nonce, iv, len % sizeof iv,
+                                                              out, len, tag, out));
+        MTEST_ASSERT_MEM_EQ(buf, out, len);
+        tag[(size_t)(rng_next(&seed) % sizeof tag)] ^= 1u;
+        MTEST_ASSERT_EQ(MCRYPT_ERR_AUTH_FAILED, mcrypt_aes128_gcm_decrypt(&aes, nonce, iv, len % sizeof iv,
+                                                                            out, len, tag, out));
+#endif
 
         if (blocks == 0u) {
             MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_sha256(buf, len, digest));
@@ -910,6 +1172,137 @@ static void run_differential_aes_cbc_cases(void)
         MTEST_ASSERT_MEM_EQ(oracle_final_iv, final_iv, sizeof final_iv);
     }
 }
+
+static void run_differential_aes_gcm_cases(void)
+{
+    uint64_t seed = 0x4145532d47434d31ull;
+    uint8_t key[16];
+    uint8_t nonce[12];
+    uint8_t aad[128];
+    uint8_t plain[512];
+    uint8_t cipher[512];
+    uint8_t oracle_cipher[512];
+    uint8_t tag[16];
+    uint8_t oracle_tag[16];
+    uint8_t decrypted[512];
+    uint8_t oracle_plain[512];
+    mcrypt_aes128_t aes;
+    int verified;
+    size_t cases;
+
+    for (cases = 0u; cases < 512u; ++cases) {
+        size_t aad_len = (size_t)(rng_next(&seed) % (sizeof aad + 1u));
+        size_t plain_len = (size_t)(rng_next(&seed) % (sizeof plain + 1u));
+
+        write_random_bytes(&seed, key, sizeof key);
+        write_random_bytes(&seed, nonce, sizeof nonce);
+        write_random_bytes(&seed, aad, aad_len);
+        write_random_bytes(&seed, plain, plain_len);
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_init(&aes, key));
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_encrypt(&aes, nonce, aad, aad_len,
+                                                              plain, plain_len, cipher, tag));
+        openssl_aes128_gcm_encrypt(key, nonce, aad, aad_len, plain, plain_len,
+                                   oracle_cipher, oracle_tag);
+        MTEST_ASSERT_MEM_EQ(oracle_cipher, cipher, plain_len);
+        MTEST_ASSERT_MEM_EQ(oracle_tag, tag, sizeof tag);
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, aad_len,
+                                                              cipher, plain_len, tag, decrypted));
+        MTEST_ASSERT_MEM_EQ(plain, decrypted, plain_len);
+        openssl_aes128_gcm_decrypt(key, nonce, aad, aad_len, oracle_cipher, plain_len,
+                                   oracle_tag, oracle_plain, &verified);
+        MTEST_ASSERT_EQ(1, verified);
+        MTEST_ASSERT_MEM_EQ(plain, oracle_plain, plain_len);
+        tag[0] ^= 1u;
+        fill_repeat(decrypted, sizeof decrypted, 0xa5u);
+        MTEST_ASSERT_EQ(MCRYPT_ERR_AUTH_FAILED, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, aad_len,
+                                                                            cipher, plain_len, tag, decrypted));
+        openssl_aes128_gcm_decrypt(key, nonce, aad, aad_len, oracle_cipher, plain_len,
+                                   tag, oracle_plain, &verified);
+        MTEST_ASSERT_EQ(0, verified);
+        expect_zero(decrypted, plain_len);
+    }
+}
+
+static void run_gcm_differential_case(uint64_t *seed, size_t aad_len, size_t plain_len)
+{
+    uint8_t key[16];
+    uint8_t nonce[12];
+    uint8_t aad[1024];
+    uint8_t plain[4096];
+    uint8_t cipher[4096];
+    uint8_t oracle_cipher[4096];
+    uint8_t tag[16];
+    uint8_t oracle_tag[16];
+    uint8_t decrypted[4096];
+    uint8_t oracle_plain[4096];
+    mcrypt_aes128_t aes;
+    int verified;
+
+    write_random_bytes(seed, key, sizeof key);
+    write_random_bytes(seed, nonce, sizeof nonce);
+    write_random_bytes(seed, aad, aad_len);
+    write_random_bytes(seed, plain, plain_len);
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_init(&aes, key));
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_encrypt(&aes, nonce, aad, aad_len,
+                                                          plain, plain_len, cipher, tag));
+    openssl_aes128_gcm_encrypt(key, nonce, aad, aad_len, plain, plain_len, oracle_cipher, oracle_tag);
+    MTEST_ASSERT_MEM_EQ(oracle_cipher, cipher, plain_len);
+    MTEST_ASSERT_MEM_EQ(oracle_tag, tag, sizeof tag);
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, aad_len,
+                                                          cipher, plain_len, tag, decrypted));
+    MTEST_ASSERT_MEM_EQ(plain, decrypted, plain_len);
+    openssl_aes128_gcm_decrypt(key, nonce, aad, aad_len, cipher, plain_len, tag,
+                               oracle_plain, &verified);
+    MTEST_ASSERT_EQ(1, verified);
+    MTEST_ASSERT_MEM_EQ(plain, oracle_plain, plain_len);
+}
+
+static void run_gcm_exhaustive_length_matrix(void)
+{
+    uint64_t seed = 0x47434d4d41545258ull;
+    size_t plain_len;
+    size_t aad_len;
+
+    for (plain_len = 0u; plain_len <= 257u; ++plain_len) {
+        for (aad_len = 0u; aad_len <= 129u; ++aad_len) {
+            run_gcm_differential_case(&seed, aad_len, plain_len);
+        }
+    }
+}
+
+static void run_gcm_large_differential_soak(void)
+{
+    static const size_t boundary_lengths[] = {
+        0u, 1u, 15u, 16u, 17u, 31u, 32u, 33u, 47u, 48u, 49u, 63u, 64u,
+        65u, 127u, 128u, 129u, 255u, 256u, 257u, 511u, 512u, 513u, 1023u,
+        1024u, 1025u, 2047u, 2048u, 2049u, 4095u, 4096u
+    };
+    uint64_t seed = 0x47434d534f414b31ull;
+    size_t cases;
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    const size_t case_count = 5000u;
+#else
+    const size_t case_count = 50000u;
+#endif
+#else
+    const size_t case_count = 50000u;
+#endif
+
+    for (cases = 0u; cases < case_count; ++cases) {
+        size_t aad_len;
+        size_t plain_len;
+        if ((cases % 4u) == 0u) {
+            plain_len = boundary_lengths[(size_t)(rng_next(&seed) %
+                                                   (sizeof boundary_lengths / sizeof boundary_lengths[0]))];
+            aad_len = boundary_lengths[(size_t)(rng_next(&seed) % 25u)];
+        } else {
+            aad_len = (size_t)(rng_next(&seed) % 1025u);
+            plain_len = (size_t)(rng_next(&seed) % 4097u);
+        }
+        run_gcm_differential_case(&seed, aad_len, plain_len);
+    }
+}
 #endif
 
 MTEST(test_differential_oracle_or_skip) {
@@ -918,6 +1311,9 @@ MTEST(test_differential_oracle_or_skip) {
     run_differential_hmac_cases();
     run_differential_aes_block_cases();
     run_differential_aes_cbc_cases();
+    run_differential_aes_gcm_cases();
+    run_gcm_exhaustive_length_matrix();
+    run_gcm_large_differential_soak();
 #else
     printf("NOT VERIFIED: OpenSSL oracle unavailable\n");
     MTEST_ASSERT_TRUE(1);
@@ -978,6 +1374,9 @@ MTEST_SUITE(crypto) {
     MTEST_RUN(test_aes128_cbc_zero_length_null_and_overlaps);
     MTEST_RUN(test_aes128_cbc_vector_check);
     MTEST_RUN(test_aes128_cbc_in_place_and_randomized);
+    MTEST_RUN(test_aes128_gcm_vectors_and_roundtrip);
+    MTEST_RUN(test_aes128_gcm_authentication_and_validation);
+    MTEST_RUN(test_aes128_gcm_rejects_order_dependent_aliasing);
     MTEST_RUN(test_fuzz_smoke);
     MTEST_RUN(test_differential_oracle_or_skip);
     MTEST_RUN(test_null_zero_length_rules);

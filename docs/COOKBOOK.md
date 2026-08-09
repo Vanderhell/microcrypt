@@ -95,6 +95,34 @@ if (mcrypt_aes128_cbc_encrypt(&aes, iv, plaintext, sizeof plaintext,
 
 CBC provides confidentiality only. It does not authenticate the ciphertext or the IV.
 
+## AES-128-GCM authenticated encryption
+
+The same nonce must never be reused with the same AES key. A nonce is not secret, but it must be unique. The tag travels with the ciphertext. AAD is authenticated but not encrypted.
+
+Exact payload in-place operation is supported. The nonce, AAD, tag, and payload buffers must otherwise be disjoint.
+
+```c
+#include "mcrypt.h"
+
+uint8_t nonce[MCRYPT_AES_GCM_NONCE_SIZE] = {0};
+uint8_t tag[MCRYPT_AES_GCM_TAG_SIZE];
+uint8_t ciphertext[sizeof plaintext];
+uint8_t recovered[sizeof plaintext];
+mcrypt_aes128_t aes;
+
+if (mcrypt_aes128_init(&aes, key) != MCRYPT_OK ||
+    mcrypt_aes128_gcm_encrypt(&aes, nonce, aad, aad_len,
+                               plaintext, sizeof plaintext, ciphertext, tag) != MCRYPT_OK) {
+    (void)mcrypt_aes128_clear(&aes);
+    /* handle error */
+}
+if (mcrypt_aes128_gcm_decrypt(&aes, nonce, aad, aad_len,
+                               ciphertext, sizeof ciphertext, tag, recovered) == MCRYPT_ERR_AUTH_FAILED) {
+    /* reject modified or incorrectly keyed data */
+}
+(void)mcrypt_aes128_clear(&aes);
+```
+
 ## Secure clear
 
 ```c

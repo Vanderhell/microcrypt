@@ -1,5 +1,67 @@
 # Verification
 
+## AES-128-GCM verification
+
+- `cmake -S . -B build-gcm-gcc-debug -G Ninja -DMICROCRYPT_BUILD_TESTS=ON -DMICROCRYPT_BUILD_DIFFERENTIAL_TESTS=ON -DMICROCRYPT_STRICT_WARNINGS=ON -DMICROCRYPT_ENABLE_AES_GCM=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=gcc`
+  - Result: WSL Ubuntu GCC 13.3.0 configured with OpenSSL differential oracle support.
+- `cmake --build build-gcm-gcc-debug --parallel` and `ctest --test-dir build-gcm-gcc-debug --output-on-failure`
+  - Result: strict Debug build passed; `1/1` CTest tests passed.
+- `cmake -S . -B build-gcm-sanitize -G Ninja -DMICROCRYPT_BUILD_TESTS=ON -DMICROCRYPT_BUILD_DIFFERENTIAL_TESTS=ON -DMICROCRYPT_STRICT_WARNINGS=ON -DMICROCRYPT_ENABLE_AES_GCM=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"`
+  - Result: WSL Ubuntu Clang 18.1.3 configured with OpenSSL differential oracle support.
+- `cmake --build build-gcm-sanitize --parallel`, `ctest --test-dir build-gcm-sanitize --output-on-failure`, and `./build-gcm-sanitize/test_microcrypt`
+  - Result: ASan and UBSan run passed; `1/1` CTest tests passed; 20 tests, 179371 assertions, 0 failures.
+- `cmake -S . -B build-gcm-disabled -G Ninja -DMICROCRYPT_BUILD_TESTS=ON -DMICROCRYPT_BUILD_DIFFERENTIAL_TESTS=OFF -DMICROCRYPT_STRICT_WARNINGS=ON -DMICROCRYPT_ENABLE_AES_GCM=OFF -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=gcc`
+  - Result: configured successfully.
+- `cmake --build build-gcm-disabled --parallel` and `ctest --test-dir build-gcm-disabled --output-on-failure`
+  - Result: strict GCM-disabled build passed; `1/1` CTest tests passed.
+- `arm-none-eabi-gcc -std=c99 -mcpu=cortex-m4 -mthumb -specs=nosys.specs -DMICROCRYPT_ENABLE_AES_GCM=1 -Iinclude -c src/mcrypt.c -o /tmp/mcrypt_gcm_arm.o`
+  - Result: Cortex-M4 compile smoke passed.
+- NIST AES-GCM vectors covered: empty plaintext, one zero block, and the published non-empty AAD/multi-block/partial-block vector.
+- The OpenSSL GCM differential oracle ran 512 deterministic random cases, including successful decrypt and corrupted-tag rejection.
+
+## AES-128-GCM destructive verification
+
+- A regression test found and fixed order-dependent AES-GCM encryption when AAD overlapped the payload output. The API now rejects metadata/payload aliasing with `MCRYPT_ERR_OVERLAP`; exact payload in-place operation remains supported.
+- WSL Ubuntu GCC 13.3.0, strict C99, `-O3`: OpenSSL-backed exhaustive matrix of 33,540 cases (`plaintext_len=0..257`, `aad_len=0..129`) and a 50,000-case boundary-biased deterministic soak both passed.
+- WSL Ubuntu Clang 18.1.3, ASan+UBSan: the exhaustive matrix and a 5,000-case deterministic soak passed without sanitizer findings.
+- Stack usage measured with GCC `-O2 -fstack-usage`: GCM encrypt 96 bytes dynamic/bounded, GCM decrypt 144 bytes dynamic/bounded; tag helper 176 bytes static; CTR helper 144 bytes static. CBC encrypt/decrypt measured 128/160 bytes static.
+- GCC `-O2` object size: GCM enabled `.text` 14,581 bytes; disabled `.text` 11,021 bytes; delta 3,560 bytes. `.data` and `.bss` were zero for both objects.
+
+## AES-128-GCM external corpus and portability follow-up
+
+- NIST GCMVS vectors:
+  - Source: `https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/mac/gcmtestvectors.zip`
+  - Archive: `gcmtestvectors.zip`; SHA-256: `f9fc479e134cde2980b3bb7cddbcb567b2cd96fd753835243ed067699f26a023`.
+  - `tests/gcm_external_runner.py --parser-selftest` passed before corpus execution.  It checks valid encrypt/decrypt records, decrypt `FAIL`, missing PT/CT/tag fields, incompatible IV/tag/key sizes, and an unsupported response-file type.
+  - Compatible known-answer response records: encrypt `375/375` passed; decrypt-valid `179/179` passed; decrypt-invalid `196/196` correctly rejected; unexpected accepts `0`; crypto failures `0`; parser errors `0`.
+  - Skipped `46,500`: response files outside the selected known-answer response-file types or records outside AES-128/96-bit-IV/128-bit-tag API profile.  Incomplete compatible records: `0`.
+  - These are official published test vectors only; using them does not constitute CAVP or FIPS validation/certification of this project.
+- Project Wycheproof AES-GCM vectors:
+  - Upstream: `https://github.com/C2SP/wycheproof`, commit `b61843a9a5115bb758134b6a1f5d5e502d445342`.
+  - File: `testvectors_v1/aes_gcm_test.json`; SHA-256: `985e5ecc172e181eaf49e89508b9470dcf478002eb7e8559c707eb42dc97dfe7`.
+  - API-compatible cases: `67`; valid `40/40` passed; invalid `27/27` rejected; acceptable `0`; failures `0`; skipped `249` for AES key, IV, or tag length outside the supported profile.
+  - Wycheproof vectors are test material and are not a formal security audit.
+- 32-bit attempt, WSL Ubuntu GCC 13.3.0, `gcc -m32`:
+  - A 32-bit object compiled when the `-Wtype-limits` diagnostic was not promoted (`ELF 32-bit`).  No runtime was available.
+  - The fully strict attempt stopped on `gcm_lengths_valid`: on a 32-bit `size_t`, casts of `aad_len` and `payload_len` to `uint64_t` can never exceed `UINT64_MAX / 8`.  This is a redundant guard on that target, not a demonstrated arithmetic/runtime defect; production code was not changed.
+- Big-endian runtime: `NOT RUN`.  No `qemu-s390x`/big-endian cross compiler was available in the host environment; no cross compile is reported as runtime verification.
+
+## AES-128-GCM big-endian runtime verification attempt
+
+- Result: `PARTIAL`; no big-endian runtime result was produced.
+- Native Windows `PATH` was checked for the preferred pairs: `s390x-linux-gnu-gcc` with `qemu-s390x`, `powerpc-linux-gnu-gcc` with `qemu-ppc`, and `powerpc64-linux-gnu-gcc` with `qemu-ppc64`.  None was available.
+- Existing `Ubuntu-24.04` WSL was also attempted, but its service rejected invocation with `Wsl/Service/E_ACCESS_DENIED`; package availability and installation therefore could not be checked or used.
+- Missing packages for the preferred first target are `gcc-s390x-linux-gnu` and `qemu-user` (which provides `qemu-s390x`).  Consequently architecture, compiler, compiler version, QEMU version, strict cross-compile, endian runtime confirmation, harness cases, and full big-endian self-test are all `NOT RUN`.
+- No temporary cross binaries, object files, corpus, or harness were created.  Production code was not changed.
+- The existing native strict GCM test build `build-gcm-check` was rebuilt and its CTest self-test passed (`1/1`); direct test output reported 20 tests, 5,491 assertions, and 0 failures.  `git diff --check` passed.
+
+## AES-128-GCM 32-bit strict portability fix
+
+- `gcm_lengths_valid` formerly compared 32-bit `size_t` values, after conversion to `uint64_t`, with `UINT64_MAX / 8`.  GCC correctly diagnosed both comparisons as always false on i386.
+- The bit-length overflow guard is now compiled only where `SIZE_MAX > UINT64_MAX / 8`; the 32-bit path does not compile impossible comparisons.  This is a strict-warning portability fix only: no GCM algorithm, limit, or public API changed.
+- WSL Ubuntu GCC 13.3.0 i386: the required unsuppressed `gcc -m32` strict source compile passed and produced an `ELF 32-bit` object.  A full `-m32` CMake build and `ctest` self-test run also passed (`1/1`).
+- The large-length validation regression covers `UINT64_MAX / 8`, the next value, and `SIZE_MAX` on platforms where those values fit in `size_t`; it uses small buffers and validation rejects before payload processing.  On 32-bit, the corresponding fake ranges are rejected by overlap validation because their bit lengths themselves are representable.
+
 ## Current Release Closure
 
 ### MSYS2 UCRT64

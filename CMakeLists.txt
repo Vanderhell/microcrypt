@@ -12,7 +12,7 @@ if(WIN32 AND DEFINED CMAKE_C_COMPILER AND CMAKE_C_COMPILER MATCHES "clang(\\.exe
     endif()
 endif()
 
-project(microcrypt VERSION 2.0.0 LANGUAGES C)
+project(microcrypt VERSION 2.1.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -20,11 +20,12 @@ include(CTest)
 
 option(MICROCRYPT_BUILD_TESTS "Build microcrypt self-tests" ${PROJECT_IS_TOP_LEVEL})
 option(MICROCRYPT_BUILD_DIFFERENTIAL_TESTS "Build differential oracle tests when available" ON)
-option(MICROCRYPT_BUILD_FUZZERS "Build fuzz smoke tests" ON)
+option(MICROCRYPT_BUILD_FUZZERS "Build libFuzzer targets" OFF)
 option(MICROCRYPT_BUILD_EXAMPLES "Build example programs" OFF)
 option(MICROCRYPT_STRICT_WARNINGS "Treat portability warnings as errors" ON)
 option(MICROCRYPT_ENABLE_LEGACY_API "Expose legacy compatibility wrappers" ON)
 option(MICROCRYPT_ENABLE_AES_CBC "Enable AES-128-CBC helpers" ON)
+option(MICROCRYPT_ENABLE_AES_GCM "Enable AES-128-GCM helpers" ON)
 
 set(MICROCRYPT_PACKAGE_NAME microcrypt)
 set(MICROCRYPT_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/${MICROCRYPT_PACKAGE_NAME})
@@ -86,9 +87,22 @@ target_include_directories(microcrypt
 target_compile_definitions(microcrypt
     PUBLIC
         MICROCRYPT_ENABLE_AES_CBC=$<BOOL:${MICROCRYPT_ENABLE_AES_CBC}>
+        MICROCRYPT_ENABLE_AES_GCM=$<BOOL:${MICROCRYPT_ENABLE_AES_GCM}>
         MICROCRYPT_ENABLE_LEGACY_API=$<BOOL:${MICROCRYPT_ENABLE_LEGACY_API}>
 )
 microcrypt_apply_warnings(microcrypt)
+
+if(MICROCRYPT_BUILD_FUZZERS)
+    if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+        message(FATAL_ERROR "MICROCRYPT_BUILD_FUZZERS requires Clang/libFuzzer")
+    endif()
+    target_compile_options(microcrypt PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_executable(fuzz_gcm tests/fuzz_gcm.c)
+    target_link_libraries(fuzz_gcm PRIVATE microcrypt)
+    target_compile_options(fuzz_gcm PRIVATE -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+    target_link_options(fuzz_gcm PRIVATE -fsanitize=fuzzer,address,undefined)
+    microcrypt_apply_warnings(fuzz_gcm)
+endif()
 
 set_target_properties(microcrypt PROPERTIES
     OUTPUT_NAME microcrypt

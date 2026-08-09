@@ -124,8 +124,269 @@ void mcrypt_secure_clear(void *ptr, size_t len)
 #if defined(__GNUC__) || defined(__clang__)
     __asm__ __volatile__("" : : "r"(ptr) : "memory");
 #endif
+
 #endif
 }
+
+static bool is_aes_ctx_active(const mcrypt_aes128_t *ctx);
+static bool ranges_overlap(const void *lhs, size_t lhs_len,
+                           const void *rhs, size_t rhs_len);
+static void aes_encrypt_work(const mcrypt_aes128_t *ctx,
+                             const uint8_t in[16], uint8_t out[16]);
+
+#if MICROCRYPT_ENABLE_AES_GCM
+static void gcm_xor_block(uint8_t dst[16], const uint8_t src[16])
+{
+    size_t i;
+    for (i = 0u; i < 16u; ++i) {
+        dst[i] ^= src[i];
+    }
+}
+
+static void gcm_inc32(uint8_t counter[16])
+{
+    size_t i;
+    for (i = 16u; i > 12u; --i) {
+        counter[i - 1u] = (uint8_t)(counter[i - 1u] + 1u);
+        if (counter[i - 1u] != 0u) {
+            break;
+        }
+    }
+}
+
+static bool gcm_lengths_valid(size_t aad_len, size_t payload_len)
+{
+    const uint64_t max_blocks = (uint64_t)UINT32_MAX - 1u;
+    const uint64_t max_payload = max_blocks * 16u;
+
+#if SIZE_MAX > (UINT64_MAX / 8u)
+    if (aad_len > (size_t)(UINT64_MAX / 8u) ||
+        payload_len > (size_t)(UINT64_MAX / 8u)) {
+        return false;
+    }
+#else
+    (void)aad_len;
+#endif
+    return (uint64_t)payload_len <= max_payload;
+}
+
+static void gcm_gf_mul(const uint8_t x[16], const uint8_t y[16], uint8_t out[16])
+{
+    uint8_t z[16] = {0};
+    uint8_t v[16];
+    size_t i;
+
+    memcpy(v, y, sizeof v);
+    for (i = 0u; i < 128u; ++i) {
+        const uint8_t bit = (uint8_t)((x[i / 8u] >> (7u - (i % 8u))) & 1u);
+        const uint8_t lsb = (uint8_t)(v[15] & 1u);
+        size_t j;
+
+        if (bit != 0u) {
+            gcm_xor_block(z, v);
+        }
+        for (j = 15u; j > 0u; --j) {
+            v[j] = (uint8_t)((v[j] >> 1u) | ((v[j - 1u] & 1u) << 7u));
+        }
+        v[0] >>= 1u;
+        if (lsb != 0u) {
+            v[0] ^= 0xe1u;
+        }
+    }
+    memcpy(out, z, sizeof z);
+    mcrypt_secure_clear(v, sizeof v);
+    mcrypt_secure_clear(z, sizeof z);
+}
+
+static void gcm_ghash_block(uint8_t state[16], const uint8_t h[16], const uint8_t block[16])
+{
+    uint8_t product[16];
+    gcm_xor_block(state, block);
+    gcm_gf_mul(state, h, product);
+    memcpy(state, product, sizeof product);
+    mcrypt_secure_clear(product, sizeof product);
+}
+
+static void gcm_ghash_data(uint8_t state[16], const uint8_t h[16], const uint8_t *data, size_t len)
+{
+    uint8_t block[16];
+    size_t offset = 0u;
+
+    while (len - offset >= 16u) {
+        gcm_ghash_block(state, h, data + offset);
+        offset += 16u;
+    }
+    if (offset != len) {
+        mcrypt_secure_clear(block, sizeof block);
+        memcpy(block, data + offset, len - offset);
+        gcm_ghash_block(state, h, block);
+    }
+    mcrypt_secure_clear(block, sizeof block);
+}
+
+static void gcm_make_length_block(uint8_t block[16], size_t aad_len, size_t ciphertext_len)
+{
+    store_be64(block, (uint64_t)aad_len * 8u);
+    store_be64(block + 8u, (uint64_t)ciphertext_len * 8u);
+}
+
+static void gcm_compute_tag(const mcrypt_aes128_t *ctx,
+                            const uint8_t nonce[12],
+                            const uint8_t *aad, size_t aad_len,
+                            const uint8_t *ciphertext, size_t ciphertext_len,
+                            uint8_t tag[16])
+{
+    uint8_t h[16] = {0};
+    uint8_t j0[16] = {0};
+    uint8_t state[16] = {0};
+    uint8_t length_block[16];
+
+    aes_encrypt_work(ctx, h, h);
+    memcpy(j0, nonce, 12u);
+    j0[15] = 1u;
+    if (aad_len != 0u) {
+        gcm_ghash_data(state, h, aad, aad_len);
+    }
+    if (ciphertext_len != 0u) {
+        gcm_ghash_data(state, h, ciphertext, ciphertext_len);
+    }
+    gcm_make_length_block(length_block, aad_len, ciphertext_len);
+    gcm_ghash_block(state, h, length_block);
+    aes_encrypt_work(ctx, j0, tag);
+    gcm_xor_block(tag, state);
+
+    mcrypt_secure_clear(h, sizeof h);
+    mcrypt_secure_clear(j0, sizeof j0);
+    mcrypt_secure_clear(state, sizeof state);
+    mcrypt_secure_clear(length_block, sizeof length_block);
+}
+
+static void gcm_ctr_transform(const mcrypt_aes128_t *ctx, const uint8_t nonce[12],
+                              const uint8_t *input, size_t len, uint8_t *output)
+{
+    uint8_t counter[16] = {0};
+    uint8_t stream[16];
+    size_t offset = 0u;
+
+    memcpy(counter, nonce, 12u);
+    counter[15] = 1u;
+    while (offset < len) {
+        size_t i;
+        size_t block_len = len - offset;
+        if (block_len > 16u) {
+            block_len = 16u;
+        }
+        gcm_inc32(counter);
+        aes_encrypt_work(ctx, counter, stream);
+        for (i = 0u; i < block_len; ++i) {
+            output[offset + i] = (uint8_t)(input[offset + i] ^ stream[i]);
+        }
+        offset += block_len;
+    }
+    mcrypt_secure_clear(counter, sizeof counter);
+    mcrypt_secure_clear(stream, sizeof stream);
+}
+
+static mcrypt_status_t gcm_validate(const mcrypt_aes128_t *ctx, const uint8_t nonce[12],
+                                     const void *aad, size_t aad_len, const void *input,
+                                     size_t input_len, const void *output, const uint8_t tag[16])
+{
+    if (!is_aes_ctx_active(ctx)) {
+        return MCRYPT_ERR_INVALID_STATE;
+    }
+    if (nonce == NULL || tag == NULL || (aad_len != 0u && aad == NULL) ||
+        (input_len != 0u && (input == NULL || output == NULL))) {
+        return MCRYPT_ERR_INVALID_ARGUMENT;
+    }
+    if (!gcm_lengths_valid(aad_len, input_len)) {
+        return MCRYPT_ERR_OVERFLOW;
+    }
+    if (ranges_overlap(nonce, 12u, tag, 16u) ||
+        (aad_len != 0u && (ranges_overlap(aad, aad_len, nonce, 12u) ||
+                           ranges_overlap(aad, aad_len, tag, 16u)))) {
+        return MCRYPT_ERR_OVERLAP;
+    }
+    if (input_len != 0u && input != output && ranges_overlap(input, input_len, output, input_len)) {
+        return MCRYPT_ERR_OVERLAP;
+    }
+    if (input_len != 0u && (ranges_overlap(nonce, 12u, input, input_len) ||
+                            ranges_overlap(nonce, 12u, output, input_len) ||
+                            ranges_overlap(tag, 16u, input, input_len) ||
+                            ranges_overlap(tag, 16u, output, input_len) ||
+                            (aad_len != 0u && (ranges_overlap(aad, aad_len, input, input_len) ||
+                                               ranges_overlap(aad, aad_len, output, input_len))))) {
+        return MCRYPT_ERR_OVERLAP;
+    }
+    return MCRYPT_OK;
+}
+
+mcrypt_status_t mcrypt_aes128_gcm_encrypt(const mcrypt_aes128_t *ctx,
+                                           const uint8_t nonce[12], const void *aad,
+                                           size_t aad_len, const void *plaintext,
+                                           size_t plaintext_len, void *ciphertext,
+                                           uint8_t tag[16])
+{
+    mcrypt_status_t status = gcm_validate(ctx, nonce, aad, aad_len, plaintext,
+                                          plaintext_len, ciphertext, tag);
+    if (status != MCRYPT_OK) {
+        return status;
+    }
+    if (plaintext_len != 0u) {
+        gcm_ctr_transform(ctx, nonce, plaintext, plaintext_len, ciphertext);
+    }
+    gcm_compute_tag(ctx, nonce, aad, aad_len, ciphertext, plaintext_len, tag);
+    return MCRYPT_OK;
+}
+
+mcrypt_status_t mcrypt_aes128_gcm_decrypt(const mcrypt_aes128_t *ctx,
+                                           const uint8_t nonce[12], const void *aad,
+                                           size_t aad_len, const void *ciphertext,
+                                           size_t ciphertext_len, const uint8_t tag[16],
+                                           void *plaintext)
+{
+    uint8_t expected_tag[16];
+    mcrypt_status_t status = gcm_validate(ctx, nonce, aad, aad_len, ciphertext,
+                                          ciphertext_len, plaintext, tag);
+    if (status != MCRYPT_OK) {
+        return status;
+    }
+    gcm_compute_tag(ctx, nonce, aad, aad_len, ciphertext, ciphertext_len, expected_tag);
+    if (!mcrypt_secure_equal(expected_tag, tag, sizeof expected_tag)) {
+        mcrypt_secure_clear(expected_tag, sizeof expected_tag);
+        if (ciphertext_len != 0u && ciphertext != plaintext) {
+            mcrypt_secure_clear(plaintext, ciphertext_len);
+        }
+        return MCRYPT_ERR_AUTH_FAILED;
+    }
+    mcrypt_secure_clear(expected_tag, sizeof expected_tag);
+    if (ciphertext_len != 0u) {
+        gcm_ctr_transform(ctx, nonce, ciphertext, ciphertext_len, plaintext);
+    }
+    return MCRYPT_OK;
+}
+#else
+mcrypt_status_t mcrypt_aes128_gcm_encrypt(const mcrypt_aes128_t *ctx,
+                                           const uint8_t nonce[12], const void *aad,
+                                           size_t aad_len, const void *plaintext,
+                                           size_t plaintext_len, void *ciphertext,
+                                           uint8_t tag[16])
+{
+    (void)ctx; (void)nonce; (void)aad; (void)aad_len; (void)plaintext;
+    (void)plaintext_len; (void)ciphertext; (void)tag;
+    return MCRYPT_ERR_UNSUPPORTED;
+}
+
+mcrypt_status_t mcrypt_aes128_gcm_decrypt(const mcrypt_aes128_t *ctx,
+                                           const uint8_t nonce[12], const void *aad,
+                                           size_t aad_len, const void *ciphertext,
+                                           size_t ciphertext_len, const uint8_t tag[16],
+                                           void *plaintext)
+{
+    (void)ctx; (void)nonce; (void)aad; (void)aad_len; (void)ciphertext;
+    (void)ciphertext_len; (void)tag; (void)plaintext;
+    return MCRYPT_ERR_UNSUPPORTED;
+}
+#endif
 
 bool mcrypt_secure_equal(const void *lhs, const void *rhs, size_t len)
 {
