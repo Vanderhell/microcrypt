@@ -44,16 +44,15 @@
 - 32-bit attempt, WSL Ubuntu GCC 13.3.0, `gcc -m32`:
   - A 32-bit object compiled when the `-Wtype-limits` diagnostic was not promoted (`ELF 32-bit`).  No runtime was available.
   - The fully strict attempt stopped on `gcm_lengths_valid`: on a 32-bit `size_t`, casts of `aad_len` and `payload_len` to `uint64_t` can never exceed `UINT64_MAX / 8`.  This is a redundant guard on that target, not a demonstrated arithmetic/runtime defect; production code was not changed.
-- Big-endian runtime: `NOT RUN`.  No `qemu-s390x`/big-endian cross compiler was available in the host environment; no cross compile is reported as runtime verification.
+## AES-128-GCM big-endian runtime verification
 
-## AES-128-GCM big-endian runtime verification attempt
-
-- Result: `PARTIAL`; no big-endian runtime result was produced.
-- Native Windows `PATH` was checked for the preferred pairs: `s390x-linux-gnu-gcc` with `qemu-s390x`, `powerpc-linux-gnu-gcc` with `qemu-ppc`, and `powerpc64-linux-gnu-gcc` with `qemu-ppc64`.  None was available.
-- Existing `Ubuntu-24.04` WSL was also attempted, but its service rejected invocation with `Wsl/Service/E_ACCESS_DENIED`; package availability and installation therefore could not be checked or used.
-- Missing packages for the preferred first target are `gcc-s390x-linux-gnu` and `qemu-user` (which provides `qemu-s390x`).  Consequently architecture, compiler, compiler version, QEMU version, strict cross-compile, endian runtime confirmation, harness cases, and full big-endian self-test are all `NOT RUN`.
-- No temporary cross binaries, object files, corpus, or harness were created.  Production code was not changed.
-- The existing native strict GCM test build `build-gcm-check` was rebuilt and its CTest self-test passed (`1/1`); direct test output reported 20 tests, 5,491 assertions, and 0 failures.  `git diff --check` passed.
+- Architecture: `s390x` (runtime confirmed big-endian: `BIG_ENDIAN_CONFIRMED: YES`).
+- Compiler: `s390x-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0`; target binary identified as `ELF 64-bit MSB`, IBM S/390.
+- QEMU: `qemu-s390x version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)`.
+- Strict C99 build passed with `-Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion -Wshadow -Wformat=2 -Wundef -Wcast-align -Wstrict-prototypes -Wmissing-prototypes -Wvla`.
+- `BIG_ENDIAN_RUNTIME_HARNESS: PASS`: AES block encrypt/decrypt KAT; empty and one-block GCM NIST vectors; NIST AAD/multi-block/partial-block vector; authentication failures for changed tag, ciphertext, AAD, nonce, and key, including out-of-place zeroisation and in-place preservation; and an OpenSSL-generated 88-case boundary corpus (11 payload lengths x 8 AAD lengths).  Total checks `198`, failures `0`.
+- `FULL_BIG_ENDIAN_SELF_TEST: PASS`: cross-compiled `tests/test_all.c` ran under QEMU with 21 tests, 6,334 assertions, and 0 failures.  The OpenSSL differential branch was unavailable on the target and reported `NOT VERIFIED`, not a passing differential test.
+- A first temporary harness run failed only because its manually transcribed NIST key used `8a` where the project NIST vector uses `8f`; after correcting the temporary test input, all checks passed.  This was a harness transcription error, not a production-code defect.
 
 ## AES-128-GCM 32-bit strict portability fix
 
