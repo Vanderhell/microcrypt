@@ -11,7 +11,7 @@ This repository uses tagged source releases.
 
 ## Release tag
 
-Current release target: `v3.0.0` (tag creation follows GitHub Actions review)
+Current release tag: `v3.0.1`
 
 ## Build checks
 

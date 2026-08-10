@@ -69,7 +69,7 @@ if (mcrypt_hmac_sha256_init(&ctx, key, key_len) == MCRYPT_OK &&
 
 AES-GCM nonces must be unique for every encryption under a given key. The library neither generates nor manages nonces.
 
-Current version: `3.0.0`
+Current version: `3.0.1`
 
 ## 3.0.0 ABI note
 

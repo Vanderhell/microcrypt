@@ -12,7 +12,7 @@ if(WIN32 AND DEFINED CMAKE_C_COMPILER AND CMAKE_C_COMPILER MATCHES "clang(\\.exe
     endif()
 endif()
 
-project(microcrypt VERSION 3.0.0 LANGUAGES C)
+project(microcrypt VERSION 3.0.1 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -21,7 +21,6 @@ include(CTest)
 option(MICROCRYPT_BUILD_TESTS "Build microcrypt self-tests" ${PROJECT_IS_TOP_LEVEL})
 option(MICROCRYPT_BUILD_DIFFERENTIAL_TESTS "Build differential oracle tests when available" ON)
 option(MICROCRYPT_BUILD_FUZZERS "Build libFuzzer targets" OFF)
-option(MICROCRYPT_BUILD_EXAMPLES "Build example programs" OFF)
 option(MICROCRYPT_STRICT_WARNINGS "Treat portability warnings as errors" ON)
 option(MICROCRYPT_ENABLE_AES_CBC "Enable AES-128-CBC helpers" ON)
 option(MICROCRYPT_ENABLE_AES_GCM "Enable AES-128-GCM helpers" ON)
@@ -119,10 +118,6 @@ if(MICROCRYPT_BUILD_TESTS)
     endif()
 
     add_test(NAME microcrypt_selftest COMMAND test_microcrypt)
-endif()
-
-if(MICROCRYPT_BUILD_EXAMPLES)
-    message(STATUS "Examples are not bundled in this repository snapshot")
 endif()
 
 install(TARGETS microcrypt

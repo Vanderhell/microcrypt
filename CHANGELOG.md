@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.1] - 2026-08-10
+
+### Changed
+- Removed the non-functional `MICROCRYPT_BUILD_EXAMPLES` CMake option.
+- Corrected release metadata after the 3.0.0 tag publication.
+
 ## [3.0.0] - 2026-08-10
 
 ### Breaking
