@@ -63,8 +63,6 @@ typedef struct mcrypt_hmac_sha256 {
     uint32_t magic;
     uint32_t state;
     mcrypt_sha256_t inner;
-    uint8_t key_block[MCRYPT_SHA256_BLOCK_SIZE];
-    uint8_t inner_pad[MCRYPT_SHA256_BLOCK_SIZE];
     uint8_t outer_pad[MCRYPT_SHA256_BLOCK_SIZE];
 } mcrypt_hmac_sha256_t;
 

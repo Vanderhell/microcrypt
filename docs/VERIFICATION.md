@@ -11,6 +11,27 @@
 - Strict GCC and Clang suites, ASan+UBSan, i386 runtime, s390x QEMU runtime,
   Cortex-M4 compile, GCM-disabled build, static-only `BUILD_SHARED_LIBS=ON`,
   and a relocatable installed-package consumer test passed.
+## SHA-256 / HMAC-SHA256 footprint optimization
+
+- GCC 13.3.0 `-O2 -fstack-usage`: SHA transform stack changed from 368 to
+  192 bytes after replacing the 64-word schedule with a cleared 16-word ring
+  buffer. SHA final remained 240 bytes. The GCC object `.text` size changed
+  from 14,581 to 14,517 bytes.
+- `mcrypt_hmac_sha256_t` changed from 320 to 192 bytes on the measured
+  64-bit ABI. The 128-byte reduction removes stored normalized-key and inner
+  pad data; only the outer pad remains until HMAC finalization. This public
+  layout change is ABI-breaking.
+- OpenSSL differential verification: 100,000 deterministic SHA-256 cases
+  (0..8192 bytes, boundary-biased) and 100,000 deterministic HMAC-SHA256
+  cases (keys 0..512 bytes, messages 0..8192 bytes, boundary-biased) passed.
+- Clang ASan+UBSan full self-test passed with a 1,000-case deterministic
+  differential subset; the separately run full GCC/OpenSSL soak above used
+  the default 100,000 cases for each primitive.
+- Strict GCC 13.3.0 i386 runtime self-test and strict s390x GCC/QEMU
+  big-endian runtime self-test passed. Cortex-M4 strict C99 compile passed.
+- The ring schedule trades throughput for stack: the local GCC benchmark saw
+  SHA changes of -13.0% (64 B), -14.9% (1 KiB), -15.2% (64 KiB), and -15.5%
+  (1 MiB); HMAC changes were -7.2%, -11.7%, -17.4%, and -16.6% respectively.
 
 ## AES-128-GCM verification
 

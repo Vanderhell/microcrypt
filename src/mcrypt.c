@@ -452,7 +452,7 @@ static bool ranges_overlap(const void *lhs, size_t lhs_len,
 
 static void sha256_transform(uint32_t state[8], const uint8_t block[64])
 {
-    uint32_t w[64];
+    uint32_t w[16];
     uint32_t a;
     uint32_t b;
     uint32_t c;
@@ -474,10 +474,6 @@ static void sha256_transform(uint32_t state[8], const uint8_t block[64])
     for (i = 0u; i < 16u; ++i) {
         w[i] = load_be32(block + (i * 4u));
     }
-    for (i = 16u; i < 64u; ++i) {
-        w[i] = SIG1(w[i - 2u]) + w[i - 7u] + SIG0(w[i - 15u]) + w[i - 16u];
-    }
-
     a = state[0];
     b = state[1];
     c = state[2];
@@ -488,7 +484,17 @@ static void sha256_transform(uint32_t state[8], const uint8_t block[64])
     h = state[7];
 
     for (i = 0u; i < 64u; ++i) {
-        const uint32_t t1 = h + EP1(e) + CH(e, f, g) + sha256_k[i] + w[i];
+        uint32_t word;
+        const size_t slot = i & 15u;
+        if (i >= 16u) {
+            w[slot] = SIG1(w[(i - 2u) & 15u]) +
+                      w[(i - 7u) & 15u] +
+                      SIG0(w[(i - 15u) & 15u]) +
+                      w[slot];
+        }
+        word = w[slot];
+        {
+            const uint32_t t1 = h + EP1(e) + CH(e, f, g) + sha256_k[i] + word;
         const uint32_t t2 = EP0(a) + MAJ(a, b, c);
         h = g;
         g = f;
@@ -498,6 +504,7 @@ static void sha256_transform(uint32_t state[8], const uint8_t block[64])
         c = b;
         b = a;
         a = t1 + t2;
+        }
     }
 
     state[0] += a;
@@ -712,6 +719,7 @@ mcrypt_status_t mcrypt_hmac_sha256_init(mcrypt_hmac_sha256_t *ctx,
 {
     uint8_t normalized[MCRYPT_SHA256_BLOCK_SIZE];
     uint8_t hashed_key[MCRYPT_SHA256_DIGEST_SIZE];
+    uint8_t inner_pad[MCRYPT_SHA256_BLOCK_SIZE];
     size_t i;
     mcrypt_status_t status;
 
@@ -731,6 +739,7 @@ mcrypt_status_t mcrypt_hmac_sha256_init(mcrypt_hmac_sha256_t *ctx,
         if (status != MCRYPT_OK) {
             mcrypt_secure_clear(hashed_key, sizeof hashed_key);
             mcrypt_secure_clear(normalized, sizeof normalized);
+            mcrypt_secure_clear(inner_pad, sizeof inner_pad);
             mcrypt_hmac_sha256_clear(ctx);
             return status;
         }
@@ -750,21 +759,23 @@ mcrypt_status_t mcrypt_hmac_sha256_init(mcrypt_hmac_sha256_t *ctx,
     }
 
     for (i = 0u; i < MCRYPT_SHA256_BLOCK_SIZE; ++i) {
-        ctx->inner_pad[i] = (uint8_t)(normalized[i] ^ 0x36u);
+        inner_pad[i] = (uint8_t)(normalized[i] ^ 0x36u);
         ctx->outer_pad[i] = (uint8_t)(normalized[i] ^ 0x5cu);
-        ctx->key_block[i] = normalized[i];
     }
 
     status = mcrypt_sha256_init(&ctx->inner);
     if (status != MCRYPT_OK) {
         mcrypt_secure_clear(normalized, sizeof normalized);
+        mcrypt_secure_clear(inner_pad, sizeof inner_pad);
+        mcrypt_secure_clear(hashed_key, sizeof hashed_key);
         mcrypt_hmac_sha256_clear(ctx);
         return status;
     }
 
-    status = mcrypt_sha256_update(&ctx->inner, ctx->inner_pad, MCRYPT_SHA256_BLOCK_SIZE);
+    status = mcrypt_sha256_update(&ctx->inner, inner_pad, MCRYPT_SHA256_BLOCK_SIZE);
     mcrypt_secure_clear(normalized, sizeof normalized);
     mcrypt_secure_clear(hashed_key, sizeof hashed_key);
+    mcrypt_secure_clear(inner_pad, sizeof inner_pad);
     if (status != MCRYPT_OK) {
         mcrypt_hmac_sha256_clear(ctx);
         return status;
@@ -822,9 +833,7 @@ mcrypt_status_t mcrypt_hmac_sha256_final(mcrypt_hmac_sha256_t *ctx,
 
     mcrypt_secure_clear(inner_digest, sizeof inner_digest);
     mcrypt_secure_clear(&outer, sizeof outer);
-    mcrypt_secure_clear(ctx->inner_pad, sizeof ctx->inner_pad);
     mcrypt_secure_clear(ctx->outer_pad, sizeof ctx->outer_pad);
-    mcrypt_secure_clear(ctx->key_block, sizeof ctx->key_block);
     mcrypt_secure_clear(ctx->inner.h, sizeof ctx->inner.h);
     mcrypt_secure_clear(ctx->inner.buffer, sizeof ctx->inner.buffer);
     ctx->inner.magic = 0u;

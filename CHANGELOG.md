@@ -12,6 +12,14 @@
 
 ### Verification
 - NIST, OpenSSL, and Wycheproof AES-GCM coverage; 32-bit and s390x big-endian runtime verification.
+## Unreleased
+
+### Changed
+- Reduced the public `mcrypt_hmac_sha256_t` layout by 128 bytes by retaining only
+  the outer HMAC pad after initialization. This is an ABI-breaking change and
+  requires the next major release.
+- Replaced SHA-256's 64-word message schedule with a cleared 16-word circular
+  schedule. SHA-256 and HMAC-SHA256 outputs are unchanged.
 
 ## [2.0.0] - 2026-06-25
 

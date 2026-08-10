@@ -15,6 +15,10 @@
 #include <openssl/hmac.h>
 #endif
 
+#ifndef MICROCRYPT_DIFFERENTIAL_CASES
+#define MICROCRYPT_DIFFERENTIAL_CASES 100000u
+#endif
+
 static int hex_value(int c)
 {
     if (c >= '0' && c <= '9') {
@@ -145,6 +149,30 @@ static void sha_one_shot_and_stream(const uint8_t *msg, size_t len, uint8_t dige
     MTEST_ASSERT_EQ(MCRYPT_OK, status);
     status = mcrypt_sha256_final(&ctx, streamed);
     MTEST_ASSERT_EQ(MCRYPT_OK, status);
+}
+
+static void hmac_one_shot_and_stream(const uint8_t *key, size_t key_len,
+                                     const uint8_t *msg, size_t len,
+                                     uint8_t mac[32], uint8_t streamed[32])
+{
+    mcrypt_hmac_sha256_t ctx;
+    size_t offset = 0u;
+
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256(key, key_len, msg, len, mac));
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256_init(&ctx, key, key_len));
+    while (offset < len) {
+        size_t step = len - offset;
+        if (step > 7u) {
+            step = (offset % 13u) + 1u;
+            if (step > len - offset) {
+                step = len - offset;
+            }
+        }
+        MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256_update(&ctx, msg + offset, step));
+        offset += step;
+    }
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256_update(&ctx, NULL, 0u));
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256_final(&ctx, streamed));
 }
 
 #if defined(MICROCRYPT_HAVE_OPENSSL)
@@ -577,9 +605,7 @@ MTEST(test_hmac_verification_and_cleanup) {
     MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256_init(&ctx, "Jefe", 4u));
     MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256_update(&ctx, "abc", 3u));
     MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256_final(&ctx, mac));
-    expect_zero(ctx.inner_pad, sizeof ctx.inner_pad);
     expect_zero(ctx.outer_pad, sizeof ctx.outer_pad);
-    expect_zero(ctx.key_block, sizeof ctx.key_block);
     expect_zero((const uint8_t *)ctx.inner.h, sizeof ctx.inner.h);
     expect_zero(ctx.inner.buffer, sizeof ctx.inner.buffer);
     MTEST_ASSERT_EQ(2, (int)ctx.state);
@@ -607,6 +633,33 @@ MTEST(test_hmac_zero_length_and_null_rules) {
     MTEST_ASSERT_EQ(MCRYPT_ERR_INVALID_ARGUMENT, mcrypt_hmac_sha256("k", 1u, NULL, 1u, mac));
     status = mcrypt_hmac_sha256_verify(NULL, 0u, NULL, 0u, NULL);
     MTEST_ASSERT_EQ(MCRYPT_ERR_INVALID_ARGUMENT, status);
+}
+
+MTEST(test_hmac_boundaries) {
+    uint8_t key[129];
+    uint8_t msg[1024];
+    uint8_t mac[32];
+    uint8_t streamed[32];
+    uint8_t bad[32];
+    size_t key_lengths[] = {0u, 1u, 31u, 32u, 63u, 64u, 65u, 127u, 128u, 129u};
+    size_t msg_lengths[] = {0u, 1u, 55u, 56u, 57u, 63u, 64u, 65u, 127u, 128u, 129u, 1024u};
+    size_t i;
+    size_t j;
+
+    fill_incrementing(key, sizeof key);
+    fill_incrementing(msg, sizeof msg);
+    for (i = 0u; i < sizeof key_lengths / sizeof key_lengths[0]; ++i) {
+        for (j = 0u; j < sizeof msg_lengths / sizeof msg_lengths[0]; ++j) {
+            hmac_one_shot_and_stream(key, key_lengths[i], msg, msg_lengths[j], mac, streamed);
+            MTEST_ASSERT_MEM_EQ(mac, streamed, sizeof mac);
+            MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256_verify(key, key_lengths[i], msg,
+                                                                   msg_lengths[j], mac));
+            memcpy(bad, mac, sizeof bad);
+            bad[(i + j) % sizeof bad] ^= 1u;
+            MTEST_ASSERT_EQ(MCRYPT_ERR_AUTH_FAILED, mcrypt_hmac_sha256_verify(key, key_lengths[i], msg,
+                                                                                msg_lengths[j], bad));
+        }
+    }
 }
 
 MTEST(test_aes128_block_vectors_and_inplace) {
@@ -1075,13 +1128,19 @@ MTEST(test_fuzz_smoke) {
 static void run_differential_sha256_cases(void)
 {
     uint64_t seed = 0x5348413235364441ull;
-    uint8_t msg[512];
+    uint8_t msg[8192];
     uint8_t digest[32];
     uint8_t oracle[32];
+    static const size_t boundaries[] = {0u, 1u, 55u, 56u, 57u, 63u, 64u, 65u,
+                                        119u, 120u, 121u, 127u, 128u, 129u, 255u,
+                                        256u, 257u, 511u, 512u, 513u, 1023u, 1024u,
+                                        1025u, 4095u, 4096u, 4097u, 8191u, 8192u};
     size_t cases;
 
-    for (cases = 0u; cases < 512u; ++cases) {
-        size_t len = (size_t)(rng_next(&seed) % sizeof msg);
+    for (cases = 0u; cases < MICROCRYPT_DIFFERENTIAL_CASES; ++cases) {
+        size_t len = cases < sizeof boundaries / sizeof boundaries[0]
+                         ? boundaries[cases]
+                         : (size_t)(rng_next(&seed) % (sizeof msg + 1u));
         write_random_bytes(&seed, msg, len);
         MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_sha256(msg, len, digest));
         openssl_sha256(msg, len, oracle);
@@ -1092,15 +1151,21 @@ static void run_differential_sha256_cases(void)
 static void run_differential_hmac_cases(void)
 {
     uint64_t seed = 0x484d414336353641ull;
-    uint8_t key[96];
-    uint8_t msg[512];
+    uint8_t key[512];
+    uint8_t msg[8192];
     uint8_t mac[32];
     uint8_t oracle[32];
+    static const size_t key_boundaries[] = {0u, 1u, 31u, 32u, 63u, 64u, 65u, 127u, 128u, 129u};
+    static const size_t msg_boundaries[] = {0u, 1u, 55u, 56u, 57u, 63u, 64u, 65u, 127u, 128u, 129u};
     size_t cases;
 
-    for (cases = 0u; cases < 512u; ++cases) {
-        size_t key_len = (size_t)(rng_next(&seed) % sizeof key);
-        size_t msg_len = (size_t)(rng_next(&seed) % sizeof msg);
+    for (cases = 0u; cases < MICROCRYPT_DIFFERENTIAL_CASES; ++cases) {
+        size_t key_len = cases < sizeof key_boundaries / sizeof key_boundaries[0]
+                             ? key_boundaries[cases]
+                             : (size_t)(rng_next(&seed) % (sizeof key + 1u));
+        size_t msg_len = cases < sizeof msg_boundaries / sizeof msg_boundaries[0]
+                             ? msg_boundaries[cases]
+                             : (size_t)(rng_next(&seed) % (sizeof msg + 1u));
         write_random_bytes(&seed, key, key_len);
         write_random_bytes(&seed, msg, msg_len);
         MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_hmac_sha256(key, key_len, msg, msg_len, mac));
@@ -1374,6 +1439,7 @@ MTEST_SUITE(crypto) {
     MTEST_RUN(test_hmac_vectors_and_incremental);
     MTEST_RUN(test_hmac_verification_and_cleanup);
     MTEST_RUN(test_hmac_zero_length_and_null_rules);
+    MTEST_RUN(test_hmac_boundaries);
     MTEST_RUN(test_aes128_block_vectors_and_inplace);
     MTEST_RUN(test_aes128_block_overlap_and_lifecycle);
     MTEST_RUN(test_aes128_cbc_zero_length_null_and_overlaps);

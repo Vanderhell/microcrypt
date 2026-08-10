@@ -70,3 +70,11 @@ if (mcrypt_hmac_sha256_init(&ctx, key, key_len) == MCRYPT_OK &&
 AES-GCM nonces must be unique for every encryption under a given key. The library neither generates nor manages nonces.
 
 Current version: `2.1.0`
+
+## Unreleased ABI note
+
+The next release that includes the HMAC context footprint reduction changes the
+public `mcrypt_hmac_sha256_t` layout. Consumers embedding this public struct
+must rebuild; the recommended next version is `3.0.0`. The change removes
+128 bytes of persistent context storage and uses a 16-word SHA-256 message
+schedule without changing algorithm outputs.
