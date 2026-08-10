@@ -440,6 +440,11 @@ MTEST(test_sha256_lifecycle_and_failure_paths) {
     MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_sha256_init(&ctx));
 
     MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_sha256_init(&ctx));
+    ctx.buffer_len = MCRYPT_SHA256_BLOCK_SIZE;
+    status = mcrypt_sha256_update(&ctx, "x", 1u);
+    MTEST_ASSERT_EQ(MCRYPT_ERR_INVALID_STATE, status);
+
+    MTEST_ASSERT_EQ(MCRYPT_OK, mcrypt_sha256_init(&ctx));
     ctx.total_bytes = UINT64_MAX / 8u;
     ctx.buffer_len = 0u;
     memcpy(snapshot, &ctx, sizeof ctx);

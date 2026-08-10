@@ -5,6 +5,8 @@
 #include "mcrypt.h"
 
 /* Fixed buffers keep malformed fuzz inputs bounded and allocation-free. */
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     uint8_t key[16] = {0};
@@ -21,13 +23,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t plain_len;
     size_t i;
 
-    if (size < 30u) {
+    if (size < 32u) {
         return 0;
     }
     memcpy(key, data + cursor, sizeof key); cursor += sizeof key;
     memcpy(nonce, data + cursor, sizeof nonce); cursor += sizeof nonce;
-    aad_len = (size_t)data[cursor++] % (sizeof aad + 1u);
-    plain_len = (size_t)data[cursor++] % (sizeof plain + 1u);
+    aad_len = (((size_t)data[cursor] << 8u) | (size_t)data[cursor + 1u]) % (sizeof aad + 1u);
+    cursor += 2u;
+    plain_len = (((size_t)data[cursor] << 8u) | (size_t)data[cursor + 1u]) % (sizeof plain + 1u);
+    cursor += 2u;
     for (i = 0u; i < aad_len && cursor < size; ++i) { aad[i] = data[cursor++]; }
     for (i = 0u; i < plain_len && cursor < size; ++i) { plain[i] = data[cursor++]; }
     if (mcrypt_aes128_init(&aes, key) != MCRYPT_OK ||

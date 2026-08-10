@@ -11,7 +11,7 @@ This repository uses tagged source releases.
 
 ## Release tag
 
-Current release tag: `v2.0.0`
+Current release tag: `v2.1.0`
 
 ## Build checks
 

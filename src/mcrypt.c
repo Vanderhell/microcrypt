@@ -509,6 +509,8 @@ static void sha256_transform(uint32_t state[8], const uint8_t block[64])
     state[6] += g;
     state[7] += h;
 
+    mcrypt_secure_clear(w, sizeof w);
+
 #undef SIG1
 #undef SIG0
 #undef EP1
@@ -591,7 +593,7 @@ mcrypt_status_t mcrypt_sha256_update(mcrypt_sha256_t *ctx,
     if (data == NULL) {
         return MCRYPT_ERR_INVALID_ARGUMENT;
     }
-    if (ctx->buffer_len > MCRYPT_SHA256_BLOCK_SIZE) {
+    if (ctx->buffer_len >= MCRYPT_SHA256_BLOCK_SIZE) {
         return MCRYPT_ERR_INVALID_STATE;
     }
     if (len > UINT64_MAX - ctx->total_bytes) {
@@ -653,6 +655,7 @@ mcrypt_status_t mcrypt_sha256_final(mcrypt_sha256_t *ctx,
     status = sha256_finish_work(&work, digest);
     if (status != MCRYPT_OK) {
         mcrypt_secure_clear(digest, MCRYPT_SHA256_DIGEST_SIZE);
+        mcrypt_secure_clear(&work, sizeof work);
         return status;
     }
 
@@ -661,6 +664,7 @@ mcrypt_status_t mcrypt_sha256_final(mcrypt_sha256_t *ctx,
     ctx->total_bytes = 0u;
     ctx->buffer_len = 0u;
     ctx->state = MCRYPT_STATE_FINALIZED;
+    mcrypt_secure_clear(&work, sizeof work);
     return MCRYPT_OK;
 }
 

@@ -23,7 +23,6 @@ option(MICROCRYPT_BUILD_DIFFERENTIAL_TESTS "Build differential oracle tests when
 option(MICROCRYPT_BUILD_FUZZERS "Build libFuzzer targets" OFF)
 option(MICROCRYPT_BUILD_EXAMPLES "Build example programs" OFF)
 option(MICROCRYPT_STRICT_WARNINGS "Treat portability warnings as errors" ON)
-option(MICROCRYPT_ENABLE_LEGACY_API "Expose legacy compatibility wrappers" ON)
 option(MICROCRYPT_ENABLE_AES_CBC "Enable AES-128-CBC helpers" ON)
 option(MICROCRYPT_ENABLE_AES_GCM "Enable AES-128-GCM helpers" ON)
 
@@ -75,7 +74,7 @@ if(MICROCRYPT_BUILD_DIFFERENTIAL_TESTS)
     endif()
 endif()
 
-add_library(microcrypt src/mcrypt.c)
+add_library(microcrypt STATIC src/mcrypt.c)
 add_library(microcrypt::microcrypt ALIAS microcrypt)
 
 target_compile_features(microcrypt PUBLIC c_std_99)
@@ -88,7 +87,6 @@ target_compile_definitions(microcrypt
     PUBLIC
         MICROCRYPT_ENABLE_AES_CBC=$<BOOL:${MICROCRYPT_ENABLE_AES_CBC}>
         MICROCRYPT_ENABLE_AES_GCM=$<BOOL:${MICROCRYPT_ENABLE_AES_GCM}>
-        MICROCRYPT_ENABLE_LEGACY_API=$<BOOL:${MICROCRYPT_ENABLE_LEGACY_API}>
 )
 microcrypt_apply_warnings(microcrypt)
 
@@ -156,14 +154,4 @@ install(FILES
 install(EXPORT microcryptTargets
     NAMESPACE microcrypt::
     DESTINATION ${MICROCRYPT_CMAKE_DIR}
-)
-
-export(EXPORT microcryptTargets
-    FILE ${CMAKE_CURRENT_BINARY_DIR}/${MICROCRYPT_PACKAGE_NAME}Targets.cmake
-    NAMESPACE microcrypt::
-)
-
-file(WRITE
-    ${CMAKE_CURRENT_BINARY_DIR}/${MICROCRYPT_PACKAGE_NAME}Config.cmake
-    "include(\"${CMAKE_CURRENT_BINARY_DIR}/${MICROCRYPT_PACKAGE_NAME}Targets.cmake\")\n"
 )

@@ -1,5 +1,17 @@
 # Verification
 
+## 2.1.0 release-cleanup rerun
+
+- Hash-pinned NIST GCMVS archive (`f9fc479e...f26a023`) rerun: 375 encrypt,
+  179 valid decrypt, and 196 invalid decrypt cases passed; no unexpected
+  accepts, crypto failures, or parser errors.
+- Hash-pinned Wycheproof revision `b61843a9a5115bb758134b6a1f5d5e502d445342`
+  (`aes_gcm_test.json`, SHA-256 `985e5ecc...dc97dfe7`) rerun: 67/67 selected
+  cases passed (40 valid, 27 invalid).
+- Strict GCC and Clang suites, ASan+UBSan, i386 runtime, s390x QEMU runtime,
+  Cortex-M4 compile, GCM-disabled build, static-only `BUILD_SHARED_LIBS=ON`,
+  and a relocatable installed-package consumer test passed.
+
 ## AES-128-GCM verification
 
 - `cmake -S . -B build-gcm-gcc-debug -G Ninja -DMICROCRYPT_BUILD_TESTS=ON -DMICROCRYPT_BUILD_DIFFERENTIAL_TESTS=ON -DMICROCRYPT_STRICT_WARNINGS=ON -DMICROCRYPT_ENABLE_AES_GCM=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=gcc`
