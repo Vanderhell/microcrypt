@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.0.0] - 2026-08-10
+
+### Breaking
+- `mcrypt_hmac_sha256_t` changed layout. Recompile consumers against 3.0.0.
+
+### Changed
+- Reduced `mcrypt_hmac_sha256_t` from 320 B to 192 B (-128 B, -40%) by
+  removing persistent `key_block` and `inner_pad`; key-derived temporary data
+  is cleared after HMAC initialization while `outer_pad` remains through final.
+- Replaced SHA-256's 64-word message schedule with a cleared 16-word circular
+  schedule. On the measured GCC 13.3.0 toolchain, transform stack changed from
+  368 B to 192 B and object `.text` changed from 14,581 B to 14,517 B.
+- SHA/HMAC throughput may be lower for large inputs in exchange for
+  substantially reduced persistent RAM and SHA stack footprint.
+
 ## [2.1.0] - 2026-08-10
 
 ### Added
@@ -12,15 +27,6 @@
 
 ### Verification
 - NIST, OpenSSL, and Wycheproof AES-GCM coverage; 32-bit and s390x big-endian runtime verification.
-## Unreleased
-
-### Changed
-- Reduced the public `mcrypt_hmac_sha256_t` layout by 128 bytes by retaining only
-  the outer HMAC pad after initialization. This is an ABI-breaking change and
-  requires the next major release.
-- Replaced SHA-256's 64-word message schedule with a cleared 16-word circular
-  schedule. SHA-256 and HMAC-SHA256 outputs are unchanged.
-
 ## [2.0.0] - 2026-06-25
 
 ### Changed

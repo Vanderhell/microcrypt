@@ -12,7 +12,7 @@ if(WIN32 AND DEFINED CMAKE_C_COMPILER AND CMAKE_C_COMPILER MATCHES "clang(\\.exe
     endif()
 endif()
 
-project(microcrypt VERSION 2.1.0 LANGUAGES C)
+project(microcrypt VERSION 3.0.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)

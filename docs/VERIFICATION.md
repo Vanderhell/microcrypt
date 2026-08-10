@@ -1,5 +1,23 @@
 # Verification
 
+## 3.0.0 footprint integration
+
+- `sizeof(mcrypt_sha256_t)=120`, `sizeof(mcrypt_hmac_sha256_t)=192`, and
+  `sizeof(mcrypt_aes128_t)=184` on the measured 64-bit ABI; HMAC context
+  storage changed from 320 B to 192 B.
+- GCC 13.3.0 `-O2 -fstack-usage`: SHA transform stack changed from 384 B on
+  the 2.1 cleanup baseline to 192 B using the cleared 16-word schedule. SHA
+  final remained 256 B; HMAC init/final measured 224 B/240 B.
+- SHA-256 and HMAC-SHA256 OpenSSL differential soaks each passed 100,000
+  deterministic boundary-biased cases. The GCC suite also passed the 50,000
+  case OpenSSL GCM soak.
+- GCC/Clang, i386, s390x QEMU, Cortex-M4, ASan+UBSan, GCM-disabled,
+  hash-pinned NIST GCMVS (750/750), hash-pinned Wycheproof (67/67),
+  relocatable consumer, and static-only `BUILD_SHARED_LIBS=ON` checks passed.
+- The prior local GCC benchmark found SHA reductions of 13.0% to 15.5% and
+  HMAC reductions of 7.2% to 17.4%, depending on message size; this is the
+  documented RAM/stack versus throughput tradeoff.
+
 ## 2.1.0 release-cleanup rerun
 
 - Hash-pinned NIST GCMVS archive (`f9fc479e...f26a023`) rerun: 375 encrypt,

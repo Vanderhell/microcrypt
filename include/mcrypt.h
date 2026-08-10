@@ -17,10 +17,10 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 
-#define MCRYPT_VERSION_MAJOR 2
-#define MCRYPT_VERSION_MINOR 1
+#define MCRYPT_VERSION_MAJOR 3
+#define MCRYPT_VERSION_MINOR 0
 #define MCRYPT_VERSION_PATCH 0
-#define MCRYPT_VERSION_STRING "2.1.0"
+#define MCRYPT_VERSION_STRING "3.0.0"
 
 #ifndef MICROCRYPT_ENABLE_AES_CBC
 #define MICROCRYPT_ENABLE_AES_CBC 1
