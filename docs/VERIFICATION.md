@@ -1,5 +1,7 @@
 # Verification
 
+> Recorded commands and paths below use normalized placeholders for the original local tool and checkout locations; historical results are unchanged.
+
 ## 3.0.0 footprint integration
 
 - `sizeof(mcrypt_sha256_t)=120`, `sizeof(mcrypt_hmac_sha256_t)=192`, and
@@ -161,7 +163,7 @@
 
 ### MSVC Release
 
-- `cmake -S . -B build-msvc-release-ninja2 -G Ninja -DCMAKE_MAKE_PROGRAM=C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe -DMICROCRYPT_BUILD_TESTS=ON -DMICROCRYPT_BUILD_DIFFERENTIAL_TESTS=ON -DMICROCRYPT_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl`
+- `cmake -S . -B build-msvc-release-ninja2 -G Ninja -DCMAKE_MAKE_PROGRAM=<VS2022_NINJA> -DMICROCRYPT_BUILD_TESTS=ON -DMICROCRYPT_BUILD_DIFFERENTIAL_TESTS=ON -DMICROCRYPT_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl`
   - Result: configured with MSVC 19.42.34444.0; OpenSSL found
 - `cmake --build build-msvc-release-ninja2 --parallel`
   - Result: built `microcrypt.lib` and `test_microcrypt.exe`
@@ -170,9 +172,9 @@
 
 ### Install / Consumer
 
-- `cmake --install build-msvc-release-ninja2 --config Release --prefix C:/Users/vande/Desktop/github/microcrypt/microcrypt/stage-install-msvc`
+- `cmake --install build-msvc-release-ninja2 --config Release --prefix <REPO_ROOT>/stage-install-msvc`
   - Result: installed `microcrypt.lib`, `mcrypt.h`, and CMake package files
-- `cmake -S tests/consumer -B build-consumer-msvc-install -G Ninja -DCMAKE_MAKE_PROGRAM=C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe -DCMAKE_PREFIX_PATH=C:/Users/vande/Desktop/github/microcrypt/microcrypt/stage-install-msvc -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl`
+- `cmake -S tests/consumer -B build-consumer-msvc-install -G Ninja -DCMAKE_MAKE_PROGRAM=<VS2022_NINJA> -DCMAKE_PREFIX_PATH=<REPO_ROOT>/stage-install-msvc -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl`
   - Result: configured against the install tree package
 - `cmake --build build-consumer-msvc-install --parallel`
   - Result: built `consumer.exe`
@@ -197,26 +199,26 @@
 
 ### WSL Ubuntu
 
-- `C:\Windows\System32\wsl.exe -d Ubuntu-24.04 -- bash -lc "cd /mnt/c/Users/vande/Desktop/github/microcrypt/microcrypt && pwd && uname -a && gcc --version && clang --version && cmake --version && ninja --version && openssl version"`
-  - Result: `/mnt/c/Users/vande/Desktop/github/microcrypt/microcrypt`
+- `wsl.exe -d Ubuntu-24.04 -- bash -lc "cd <WSL_REPO_ROOT> && pwd && uname -a && gcc --version && clang --version && cmake --version && ninja --version && openssl version"`
+  - Result: `<WSL_REPO_ROOT>`
   - Result: `Linux Vanderhell 6.6.87.2-microsoft-standard-WSL2`
   - Result: `gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0`
   - Result: `Ubuntu clang version 18.1.3`
   - Result: `cmake version 3.28.3`
   - Result: `1.11.1`
   - Result: `OpenSSL 3.0.13 30 Jan 2024`
-- `C:\Windows\System32\wsl.exe -d Ubuntu-24.04 -- bash -lc "cd /mnt/c/Users/vande/Desktop/github/microcrypt/microcrypt && rm -rf build-wsl-sanitize && cmake -S . -B build-wsl-sanitize -G Ninja -DMICROCRYPT_BUILD_TESTS=ON -DMICROCRYPT_BUILD_DIFFERENTIAL_TESTS=ON -DMICROCRYPT_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer'"`
+- `wsl.exe -d Ubuntu-24.04 -- bash -lc "cd <WSL_REPO_ROOT> && rm -rf build-wsl-sanitize && cmake -S . -B build-wsl-sanitize -G Ninja -DMICROCRYPT_BUILD_TESTS=ON -DMICROCRYPT_BUILD_DIFFERENTIAL_TESTS=ON -DMICROCRYPT_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer'"`
   - Result: configured successfully with Clang 18.1.3
   - Result: OpenSSL found: differential oracle support available
   - Result: build files written to `build-wsl-sanitize`
-- `C:\Windows\System32\wsl.exe -d Ubuntu-24.04 -- bash -lc "cd /mnt/c/Users/vande/Desktop/github/microcrypt/microcrypt && cmake --build build-wsl-sanitize --parallel"`
+- `wsl.exe -d Ubuntu-24.04 -- bash -lc "cd <WSL_REPO_ROOT> && cmake --build build-wsl-sanitize --parallel"`
   - Result: build passed
   - Result: linked `test_microcrypt`
-- `C:\Windows\System32\wsl.exe -d Ubuntu-24.04 -- bash -lc "cd /mnt/c/Users/vande/Desktop/github/microcrypt/microcrypt && ctest --test-dir build-wsl-sanitize --output-on-failure"`
+- `wsl.exe -d Ubuntu-24.04 -- bash -lc "cd <WSL_REPO_ROOT> && ctest --test-dir build-wsl-sanitize --output-on-failure"`
   - Result: `1/1` tests passed
   - Result: `0` tests failed
   - Result: total test time `0.38 sec`
-- `C:\Windows\System32\wsl.exe -d Ubuntu-24.04 -- bash -lc "cd /mnt/c/Users/vande/Desktop/github/microcrypt/microcrypt && ./build-wsl-sanitize/test_microcrypt"`
+- `wsl.exe -d Ubuntu-24.04 -- bash -lc "cd <WSL_REPO_ROOT> && ./build-wsl-sanitize/test_microcrypt"`
   - Result: `Suites: 1  Tests: 18  Assertions: 26332  Failures: 0`
   - Result: `test_differential_oracle_or_skip` passed
   - Result: no `NOT VERIFIED: OpenSSL oracle unavailable` line
